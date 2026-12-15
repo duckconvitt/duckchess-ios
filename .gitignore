@@ -1,0 +1,14 @@
+# Xcode & XcodeGen build outputs
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+build/
+out/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# macOS / Windows OS files
+.DS_Store
+Thumbs.db

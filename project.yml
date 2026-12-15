@@ -1,0 +1,49 @@
+name: DuckChessLive
+options:
+  bundleIdPrefix: com.duckchess
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_BITCODE: NO
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    MARKETING_VERSION: "2.3"
+    CURRENT_PROJECT_VERSION: "23"
+targets:
+  DuckChessLive:
+    type: application
+    platform: iOS
+    sources:
+      - path: DuckChessLive/Sources
+      - path: DuckChessLive/Assets.xcassets
+      - path: DuckChessLive/Resources/Engine
+        buildPhase: resources
+        type: folder
+      - path: DuckChessLive/Resources/Vision
+        buildPhase: resources
+        type: folder
+    dependencies:
+      - target: DuckChessBroadcastExtension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.duckchess.live
+        INFOPLIST_FILE: DuckChessLive/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DuckChessLive/DuckChessLive.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+
+  DuckChessBroadcastExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: DuckChessBroadcastExtension/SampleHandler.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.duckchess.live.broadcast
+        INFOPLIST_FILE: DuckChessBroadcastExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DuckChessBroadcastExtension/DuckChessBroadcastExtension.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"

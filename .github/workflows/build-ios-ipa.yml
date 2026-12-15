@@ -1,0 +1,84 @@
+name: Build DuckChess Live iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 16
+        run: |
+          LATEST_XC=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$LATEST_XC" ] && [ -d "$LATEST_XC/Contents/Developer" ]; then
+            sudo xcode-select -s "$LATEST_XC/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Build DuckChessLive.ipa (Universal Sideloadly / AltStore / TrollStore Edition - v2.3)
+        run: |
+          IOS_DIR="."
+          if [ -f "ios/project-free.yml" ]; then IOS_DIR="ios"; fi
+          cd "$IOS_DIR"
+          rm -rf DuckChessLive.xcodeproj build out
+          xcodegen generate --spec project-free.yml
+          xcodebuild -project DuckChessLive.xcodeproj \
+            -scheme DuckChessLive \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/free \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          mkdir -p out/free/Payload
+          cp -R build/free/Build/Products/Release-iphoneos/DuckChessLive.app out/free/Payload/
+          (cd out/free && zip -qr ../DuckChessLive.ipa Payload)
+
+      - name: Build DuckChessLive-FullBroadcast.ipa (With ReplayKit Extension - v2.3)
+        run: |
+          IOS_DIR="."
+          if [ -f "ios/project.yml" ]; then IOS_DIR="ios"; fi
+          cd "$IOS_DIR"
+          rm -rf DuckChessLive.xcodeproj
+          xcodegen generate --spec project.yml
+          xcodebuild -project DuckChessLive.xcodeproj \
+            -scheme DuckChessLive \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/full \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          mkdir -p out/full/Payload
+          cp -R build/full/Build/Products/Release-iphoneos/DuckChessLive.app out/full/Payload/
+          (cd out/full && zip -qr ../DuckChessLive-FullBroadcast.ipa Payload)
+
+      - name: Upload IPA Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DuckChessLive-iOS-IPA
+          path: |
+            out/DuckChessLive.ipa
+            out/DuckChessLive-FullBroadcast.ipa
+            ios/out/DuckChessLive.ipa
+            ios/out/DuckChessLive-FullBroadcast.ipa
+          if-no-files-found: error
+          retention-days: 30

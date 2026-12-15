@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>duckchess-ios-engine</title>
+</head>
+<body>
+<script>
+(function() {
+  var worker = null;
+  var workerReadyForPost = false;
+  var gotAnyUci = false;
+  var tier = 0;
+  var pendingCmds = [];
+  var tier1Timer = null;
+  var tier2Timer = null;
+
+  function postToSwift(obj) {
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.engineOut) {
+        window.webkit.messageHandlers.engineOut.postMessage(JSON.stringify(obj));
+      }
+    } catch (e) {}
+  }
+
+  function clearTierTimers() {
+    if (tier1Timer !== null) {
+      clearTimeout(tier1Timer);
+      tier1Timer = null;
+    }
+    if (tier2Timer !== null) {
+      clearTimeout(tier2Timer);
+      tier2Timer = null;
+    }
+  }
+
+  function resetPendingForNewWorker() {
+    for (var i = 0; i < pendingCmds.length; i++) {
+      pendingCmds[i].sent = false;
+    }
+  }
+
+  function terminateCurrentWorker() {
+    workerReadyForPost = false;
+    if (worker) {
+      try { worker.terminate(); } catch (e) {}
+      worker = null;
+    }
+  }
+
+  function flushPending() {
+    if (!worker || !workerReadyForPost) return;
+    for (var i = 0; i < pendingCmds.length; i++) {
+      if (!pendingCmds[i].sent) {
+        try {
+          worker.postMessage(pendingCmds[i].cmd);
+          pendingCmds[i].sent = true;
+        } catch (e) {}
+      }
+    }
+    if (gotAnyUci) {
+      pendingCmds.length = 0;
+    }
+  }
+
+  function attachHandlers(w, onFail) {
+    w.onmessage = function(ev) {
+      if (w !== worker) return;
+      var line = typeof ev.data === "string" ? ev.data : String(ev.data || "");
+      if (line.indexOf("__duck_wasm_rejected__:") === 0) {
+        if (!gotAnyUci && onFail) {
+          onFail(line.substring(23));
+        }
+        return;
+      }
+      if (!gotAnyUci && (
+        line.indexOf("uciok") !== -1 ||
+        line.indexOf("readyok") !== -1 ||
+        line.indexOf("Stockfish") !== -1 ||
+        line.indexOf("id name") !== -1 ||
+        line.indexOf("bestmove ") === 0
+      )) {
+        gotAnyUci = true;
+        clearTierTimers();
+        flushPending();
+        pendingCmds.length = 0;
+      }
+      postToSwift({ type: "uci", line: line });
+    };
+    w.onerror = function(err) {
+      if (w !== worker) return;
+      if (!gotAnyUci && onFail) {
+        if (err && typeof err.preventDefault === "function") err.preventDefault();
+        onFail(err);
+        return;
+      }
+      postToSwift({ type: "error", message: String(err && err.message ? err.message : err) });
+    };
+    w.onmessageerror = function() {
+      if (w !== worker) return;
+      if (!gotAnyUci && onFail) {
+        onFail("worker message error");
+        return;
+      }
+      postToSwift({ type: "error", message: "worker message error" });
+    };
+  }
+
+  function bootTier3PureJsBlob() {
+    if (gotAnyUci || tier === 3) return;
+    tier = 3;
+    clearTierTimers();
+    terminateCurrentWorker();
+    resetPendingForNewWorker();
+
+    fetch("duckengine://app/stockfish.js")
+      .then(function(r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.text();
+      })
+      .then(function(jsCode) {
+        if (gotAnyUci) return;
+        var blob = new Blob([jsCode], { type: "application/javascript" });
+        var url = URL.createObjectURL(blob);
+        var w = new Worker(url);
+        worker = w;
+        workerReadyForPost = true;
+        attachHandlers(w, function(err) {
+          terminateCurrentWorker();
+          resetPendingForNewWorker();
+          try {
+            var directJs = new Worker("duckengine://app/stockfish.js");
+            worker = directJs;
+            workerReadyForPost = true;
+            attachHandlers(directJs, function(err2) {
+              postToSwift({ type: "error", message: "tier3 failed: " + String(err2 || err) });
+            });
+            flushPending();
+          } catch (e2) {
+            postToSwift({ type: "error", message: "tier3 failed: " + String(err) });
+          }
+        });
+        flushPending();
+      })
+      .catch(function(err) {
+        try {
+          var directJs = new Worker("duckengine://app/stockfish.js");
+          worker = directJs;
+          workerReadyForPost = true;
+          attachHandlers(directJs, function(err2) {
+            postToSwift({ type: "error", message: "tier3 fetch failed: " + String(err2 || err) });
+          });
+          flushPending();
+        } catch (e2) {
+          postToSwift({ type: "error", message: "tier3 fetch failed: " + String(err) });
+        }
+      });
+  }
+
+  function bootTier2WasmBlob() {
+    if (gotAnyUci || tier >= 2) return;
+    tier = 2;
+    clearTierTimers();
+    terminateCurrentWorker();
+    resetPendingForNewWorker();
+
+    if (typeof WebAssembly !== "object" || typeof WebAssembly.instantiate !== "function") {
+      bootTier3PureJsBlob();
+      return;
+    }
+
+    Promise.all([
+      fetch("duckengine://app/stockfish.wasm.js").then(function(r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.text();
+      }),
+      fetch("duckengine://app/stockfish.wasm").then(function(r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.arrayBuffer();
+      })
+    ]).then(function(res) {
+      if (gotAnyUci || tier !== 2) return;
+      var jsText = res[0];
+      var wasmBuf = res[1];
+      var prelude = [
+        "var __PRELOADED_WASM__ = null;",
+        "var __EARLY_MSGS__ = [];",
+        "self.addEventListener('unhandledrejection', function(ev) {",
+        "  var reason = ev && ev.reason ? (ev.reason.message || String(ev.reason)) : 'wasm rejection';",
+        "  try { self.postMessage('__duck_wasm_rejected__:' + reason); } catch (e) {}",
+        "});",
+        "var __ORIG_FETCH__ = self.fetch ? self.fetch.bind(self) : null;",
+        "self.fetch = function(input, init) {",
+        "  var u = String(input || '');",
+        "  if (u.indexOf('stockfish.wasm') !== -1 && __PRELOADED_WASM__) {",
+        "    return Promise.resolve(new Response(__PRELOADED_WASM__, { status: 200, headers: { 'Content-Type': 'application/wasm' } }));",
+        "  }",
+        "  return __ORIG_FETCH__ ? __ORIG_FETCH__(input, init) : Promise.reject('no fetch');",
+        "};",
+        "self.onmessage = function(ev) {",
+        "  if (ev.data && ev.data.__duck_wasm__) {",
+        "    __PRELOADED_WASM__ = ev.data.__duck_wasm__;",
+        "    try {",
+        "      __BOOT_STOCKFISH__();",
+        "      for (var i = 0; i < __EARLY_MSGS__.length; i++) {",
+        "        if (typeof onmessage === 'function') onmessage({ data: __EARLY_MSGS__[i] });",
+        "      }",
+        "      __EARLY_MSGS__ = [];",
+        "    } catch (bootErr) {",
+        "      self.postMessage('__duck_wasm_rejected__:' + String(bootErr));",
+        "    }",
+        "  } else {",
+        "    __EARLY_MSGS__.push(ev.data);",
+        "  }",
+        "};",
+        "function __BOOT_STOCKFISH__() {\n"
+      ].join("\n");
+      var wrapped = prelude + jsText + "\n}\n";
+      var blob = new Blob([wrapped], { type: "application/javascript" });
+      var w = new Worker(URL.createObjectURL(blob));
+      worker = w;
+      attachHandlers(w, function() { bootTier3PureJsBlob(); });
+      w.postMessage({ __duck_wasm__: wasmBuf }, [wasmBuf]);
+      workerReadyForPost = true;
+      flushPending();
+      tier2Timer = setTimeout(function() {
+        tier2Timer = null;
+        if (!gotAnyUci && tier === 2) {
+          bootTier3PureJsBlob();
+        }
+      }, 2600);
+    }).catch(function() {
+      bootTier3PureJsBlob();
+    });
+  }
+
+  function bootTier1Direct() {
+    tier = 1;
+    var hasWasm = typeof WebAssembly === "object" && typeof WebAssembly.instantiate === "function";
+    if (!hasWasm) {
+      bootTier3PureJsBlob();
+      return;
+    }
+    try {
+      var w = new Worker("duckengine://app/stockfish.wasm.js");
+      worker = w;
+      workerReadyForPost = true;
+      attachHandlers(w, function() { bootTier2WasmBlob(); });
+      flushPending();
+      tier1Timer = setTimeout(function() {
+        tier1Timer = null;
+        if (!gotAnyUci && tier === 1) {
+          bootTier2WasmBlob();
+        }
+      }, 1400);
+    } catch (e) {
+      bootTier2WasmBlob();
+    }
+  }
+
+  window.addEventListener("unhandledrejection", function(ev) {
+    var msg = ev && ev.reason ? (ev.reason.message || String(ev.reason)) : "unhandledrejection";
+    if (!gotAnyUci && tier < 3) {
+      if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+      bootTier3PureJsBlob();
+      return;
+    }
+    if (!gotAnyUci) {
+      postToSwift({ type: "error", message: String(msg) });
+    }
+  });
+
+  window.sendUciCommand = function(cmd) {
+    var sentNow = false;
+    if (worker && workerReadyForPost) {
+      try {
+        worker.postMessage(cmd);
+        sentNow = true;
+      } catch (e) {
+        sentNow = false;
+      }
+    }
+    if (!gotAnyUci && pendingCmds.length < 32) {
+      pendingCmds.push({ cmd: cmd, sent: sentNow });
+    }
+  };
+
+  bootTier1Direct();
+  postToSwift({ type: "booted" });
+})();
+</script>
+</body>
+</html>
