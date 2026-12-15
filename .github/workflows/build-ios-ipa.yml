@@ -42,6 +42,7 @@ jobs:
             -scheme DuckChessLive \
             -configuration Release \
             -sdk iphoneos \
+            -destination "generic/platform=iOS" \
             -derivedDataPath build/free \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
@@ -49,6 +50,7 @@ jobs:
             build
           mkdir -p out/free/Payload
           cp -R build/free/Build/Products/Release-iphoneos/DuckChessLive.app out/free/Payload/
+          codesign --force --deep --sign - out/free/Payload/DuckChessLive.app
           (cd out/free && zip -qr ../DuckChessLive.ipa Payload)
 
       - name: Build DuckChessLive-FullBroadcast.ipa (With ReplayKit Extension - v2.3)
@@ -62,6 +64,7 @@ jobs:
             -scheme DuckChessLive \
             -configuration Release \
             -sdk iphoneos \
+            -destination "generic/platform=iOS" \
             -derivedDataPath build/full \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
@@ -69,6 +72,10 @@ jobs:
             build
           mkdir -p out/full/Payload
           cp -R build/full/Build/Products/Release-iphoneos/DuckChessLive.app out/full/Payload/
+          if [ -d "out/full/Payload/DuckChessLive.app/PlugIns/DuckChessBroadcastExtension.appex" ]; then
+            codesign --force --sign - out/full/Payload/DuckChessLive.app/PlugIns/DuckChessBroadcastExtension.appex
+          fi
+          codesign --force --sign - out/full/Payload/DuckChessLive.app
           (cd out/full && zip -qr ../DuckChessLive-FullBroadcast.ipa Payload)
 
       - name: Upload IPA Artifacts

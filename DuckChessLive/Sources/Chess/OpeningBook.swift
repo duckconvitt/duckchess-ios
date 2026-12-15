@@ -594,8 +594,8 @@ enum OpeningBook {
     private static func isSafeAlienLaunchpad(pos: ChessPosition, mv: ChessPosition.Move) -> Bool {
         let after = pos.applyMove(mv)
         let dst = mv.to
-        if !after.isAttackedBy(sq: dst, byWhite: false) { return true }
-        return !isAttackedByBlackNonQueen(pos: after, sq: dst) && after.isAttackedBy(sq: dst, byWhite: true)
+        if !after.isAttackedBy(dst, byWhite: false) { return true }
+        return !isAttackedByBlackNonQueen(pos: after, sq: dst) && after.isAttackedBy(dst, byWhite: true)
     }
 
     private static func isSafeSetupMove(pos: ChessPosition, mv: ChessPosition.Move) -> Bool {
@@ -603,12 +603,12 @@ enum OpeningBook {
         let captured = pos.pieceAt(mv.to)
         let after = pos.applyMove(mv)
         let dst = mv.to
-        if !after.isAttackedBy(sq: dst, byWhite: false) { return true }
+        if !after.isAttackedBy(dst, byWhite: false) { return true }
         if movedPiece == "P" {
-            return captured != "." || after.isAttackedBy(sq: dst, byWhite: true)
+            return captured != "." || after.isAttackedBy(dst, byWhite: true)
         }
         if isAttackedByBlackPawn(pos: after, sq: dst) { return false }
-        return captured != "." || after.isAttackedBy(sq: dst, byWhite: true) || !isAttackedByBlackNonQueen(pos: after, sq: dst)
+        return captured != "." || after.isAttackedBy(dst, byWhite: true) || !isAttackedByBlackNonQueen(pos: after, sq: dst)
     }
 
     private static func isAttackedByBlackPawn(pos: ChessPosition, sq: Int) -> Bool {
